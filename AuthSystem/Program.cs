@@ -47,7 +47,6 @@ app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/", () => "Hello World!");
 app.MapAuthApi();
 
 app.Run();

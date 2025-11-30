@@ -33,15 +33,24 @@ document.addEventListener('DOMContentLoaded', () => {
                     ...options,
                     headers: { 'Content-Type': 'application/json', ...options.headers },
                 });
-                if (!response.ok) {
-                    const errorData = await response.json();
-                    throw new Error(errorData.message || 'An unknown error occurred.');
-                }
-                // For 204 No Content (like logout)
+                // Handle 204 or empty responses first
                 if (response.status === 204 || response.headers.get('content-length') === '0') {
-                    return { success: true };
+                    return { success: response.ok };
                 }
-                return await response.json();
+
+                let data = null;
+                try {
+                    data = await response.json();
+                } catch {
+                    // Response body is not JSON (e.g., 401 with empty body)
+                }
+
+                if (!response.ok) {
+                    const message = data?.message || `HTTP ${response.status}`;
+                    throw new Error(message);
+                }
+
+                return data ?? { success: true };
             } catch (error) {
                 console.error(`API Error on ${endpoint}:`, error);
                 return { success: false, message: error.message };

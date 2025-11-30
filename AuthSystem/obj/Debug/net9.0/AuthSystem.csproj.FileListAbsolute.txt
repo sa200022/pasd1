@@ -1,0 +1,7 @@
+C:\Users\DogbearZ\Documents\GitHub\pasd1\AuthSystem\obj\Debug\net9.0\AuthSystem.csproj.AssemblyReference.cache
+C:\Users\DogbearZ\Documents\GitHub\pasd1\AuthSystem\obj\Debug\net9.0\rpswa.dswa.cache.json
+C:\Users\DogbearZ\Documents\GitHub\pasd1\AuthSystem\obj\Debug\net9.0\AuthSystem.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\DogbearZ\Documents\GitHub\pasd1\AuthSystem\obj\Debug\net9.0\AuthSystem.AssemblyInfoInputs.cache
+C:\Users\DogbearZ\Documents\GitHub\pasd1\AuthSystem\obj\Debug\net9.0\AuthSystem.AssemblyInfo.cs
+C:\Users\DogbearZ\Documents\GitHub\pasd1\AuthSystem\obj\Debug\net9.0\AuthSystem.csproj.CoreCompileInputs.cache
+C:\Users\DogbearZ\Documents\GitHub\pasd1\AuthSystem\obj\Debug\net9.0\AuthSystem.MvcApplicationPartsAssemblyInfo.cache

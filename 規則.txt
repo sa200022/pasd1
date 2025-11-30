@@ -1,0 +1,426 @@
+一、後端 Architecture Plan（Minimal API + PostgreSQL）
+1. 技術選擇
+
+平台：.NET 9 + C# 13
+
+專案型態：ASP.NET Core Minimal API
+
+資料庫：PostgreSQL（你已安裝，用 Npgsql 驅動）
+
+ORM：EF Core 9（官方元件，方便遷移與驗證）
+
+2. 資料表 / 資料模型設計
+
+單一 users 資料表即可滿足第一波功能；之後要重設密碼、Email 驗證，再加額外表。
+
+users（PostgreSQL）
+
+欄位	型別	說明
+id	uuid (PK)	UserId，系統內部主鍵
+username	varchar(32) UNIQUE NOT NULL	4–32 字元，A–Z a–z 0–9 _ .；不可全為數字
+email	varchar(256) UNIQUE NOT NULL	Email 格式
+display_name	varchar(64) NULL	選用
+phone_number	varchar(32) NULL	選用
+password_hash	text NOT NULL	PBKDF2 雜湊結果（Base64）
+password_salt	text NOT NULL	PBKDF2 Salt（Base64）
+status	varchar(32) NOT NULL	'Active' / 'Locked' / 'Banned' / 'PendingVerification'
+failed_login_count	int NOT NULL DEFAULT 0	連續失敗次數
+last_failed_login_at	timestamptz NULL	最近失敗時間（UTC）
+locked_until	timestamptz NULL	若鎖定則為解鎖時間；NULL 代表未鎖定
+last_login_at	timestamptz NULL	最近成功登入時間（UTC）
+two_factor_enabled	boolean NOT NULL DEFAULT false	預留
+two_factor_secret	text NULL	預留 TOTP secret
+created_at	timestamptz NOT NULL	建立時間（UTC）
+updated_at	timestamptz NOT NULL	最後更新時間（UTC）
+
+之後要做「Email 驗證 / 忘記密碼」再加：
+
+email_verifications：user_id, token, expires_at, used_at
+
+password_reset_tokens：user_id, token, expires_at, used_at
+
+目前只在架構上預留，不在第一波實作。
+
+3. 密碼雜湊策略
+
+演算法：PBKDF2 (Rfc2898DeriveBytes)
+
+每個使用者獨立隨機 Salt（16–32 bytes）
+
+迭代次數：≥ 100,000（實作時可再微調）
+
+資料庫只存：password_hash（Base64）與 password_salt（Base64）
+
+建立一個服務 IPasswordHasher：
+
+CreateHash(string password) → (hash, salt)
+
+Verify(string password, string hash, string salt) → bool
+
+4. 登入狀態策略（Session / Token）
+
+第一版預設設計：Server-side Cookie + Authentication 中介層（不自己手刻 Session 表）
+
+使用 ASP.NET Core Cookie Authentication：
+
+AddAuthentication().AddCookie(...)
+
+登入成功：建立 ClaimsPrincipal，呼叫 HttpContext.SignInAsync() → 產生加密 Cookie。
+
+登出：HttpContext.SignOutAsync()。
+
+Cookie 設定：
+
+HttpOnly = true
+
+SameSite = Lax 或 Strict（同源情境）
+
+Secure = true（部署到 HTTPS 時啟用；程式保留設定但不寫死網址）
+
+過期時間：
+
+基本：例如 20–30 分鐘 idle timeout
+
+rememberMe = true 時，可延長到數小時 / 數天
+
+授權：
+
+在 Minimal API 使用 .RequireAuthorization() 保護 /me、/change-password、/logout。
+
+「登出使登入狀態失效」：
+
+單一終端：SignOut 直接讓現有 Cookie 作廢。
+
+「強制登出所有裝置」目前視為進階功能，先不實作 SecurityStamp。
+
+如你堅持要 JWT + Refresh Token，我們可以改設計，但會比 Cookie 略複雜；先在最後問你確認（見底下問題）。
+
+5. 核心流程設計
+5.1 註冊 Register POST /api/auth/register
+
+Request body：
+
+{
+  "username": "string",
+  "email": "user@example.com",
+  "password": "string",
+  "confirmPassword": "string"
+}
+
+
+後端檢查：
+
+基本格式：
+
+username 長度與字元集合、不可全為數字。
+
+email 格式。
+
+password 長度 ≥ 12，含至少 1 字母 + 1 數字；不得與 username 相同；不在弱密碼清單中。
+
+檢查 username / email 是否已存在。
+
+通過後：
+
+呼叫 IPasswordHasher.CreateHash()。
+
+建立 users 資料列：status = 'PendingVerification'。
+
+回應（不自動登入）：
+
+成功：
+
+{
+  "success": true,
+  "data": { "status": "PendingVerification" }
+}
+
+
+失敗範例：
+
+{
+  "success": false,
+  "code": "USERNAME_TAKEN",
+  "message": "Username already exists."
+}
+
+
+Email 驗證流程只先預留 endpoint / 結構，不真的寄信。
+
+5.2 登入 Login POST /api/auth/login
+
+Request：
+
+{
+  "identifier": "usernameOrEmail",
+  "password": "string",
+  "rememberMe": true
+}
+
+
+流程：
+
+依 identifier 先找 username，若無再找 email。
+
+若找不到：
+
+不露出是否存在帳號。
+
+回應：code = "INVALID_CREDENTIALS"。
+
+若找到，先檢查鎖定：
+
+若 status = 'Locked' 且 locked_until > now → 回 ACCOUNT_LOCKED。
+
+若 status = 'Locked' 但 locked_until <= now → 自動解鎖：status = 'Active'，failed_login_count = 0，locked_until = NULL。
+
+檢查 status：
+
+Banned → ACCOUNT_BANNED
+
+PendingVerification → PENDING_VERIFICATION
+
+驗證密碼：
+
+若錯誤：
+
+failed_login_count += 1，更新 last_failed_login_at。
+
+若 failed_login_count >= 5 → 設 status = 'Locked'，locked_until = now + 15 分鐘。
+
+回覆：INVALID_CREDENTIALS 或（若剛被鎖）ACCOUNT_LOCKED。
+
+若成功：
+
+failed_login_count = 0，locked_until = NULL。
+
+更新 last_login_at = now。
+
+建 Cookie（考慮 rememberMe）。
+
+回覆成功，同時回傳當前使用者資訊。
+
+Response 成功：
+
+{
+  "success": true,
+  "data": {
+    "user": {
+      "id": "遮罩後ID或GUID",
+      "username": "xxx",
+      "email": "xxx@example.com",
+      "status": "Active"
+    }
+  }
+}
+
+5.3 登出 Logout POST /api/auth/logout
+
+需登入（RequireAuthorization）。
+
+伺服器呼叫 SignOutAsync 移除 Cookie。
+
+Response：
+
+{ "success": true }
+
+5.4 取得目前登入使用者 GET /api/auth/me
+
+需登入。
+
+從 HttpContext.User 取得 userId，查 DB。
+
+回傳：
+
+{
+  "success": true,
+  "data": {
+    "user": {
+      "id": "xxx",
+      "username": "xxx",
+      "email": "xxx@example.com",
+      "status": "Active",
+      "lastLoginAt": "2025-11-30T10:00:00Z"
+    }
+  }
+}
+
+
+未登入或無效 Cookie：
+
+HTTP 401 + body：
+
+{
+  "success": false,
+  "code": "UNAUTHORIZED",
+  "message": "Not logged in."
+}
+
+5.5 修改密碼 POST /api/auth/change-password
+
+需登入。
+
+Request：
+
+{
+  "oldPassword": "string",
+  "newPassword": "string",
+  "confirmNewPassword": "string"
+}
+
+
+流程：
+
+從 Claims 取得當前 userId，查 DB。
+
+驗證 oldPassword。
+
+新密碼套用同一密碼規則。
+
+更新 password_hash / password_salt，更新 updated_at。
+
+Optional（先不做）：使所有舊 Cookie 失效（之後可透過 security stamp 來做）。
+
+成功：
+
+{ "success": true }
+
+
+錯誤：
+
+舊密碼錯：code = "INVALID_OLD_PASSWORD"
+
+新密碼不符合規則：code = "PASSWORD_POLICY_VIOLATION"
+
+6. 統一錯誤格式與錯誤碼
+
+所有 API 回應格式一致：
+
+{
+  "success": false,
+  "code": "ACCOUNT_LOCKED",
+  "message": "Your account is locked. Please try again later."
+}
+
+
+常見錯誤碼（初版）：
+
+VALIDATION_FAILED
+
+USERNAME_TAKEN
+
+EMAIL_TAKEN
+
+INVALID_CREDENTIALS
+
+ACCOUNT_LOCKED
+
+ACCOUNT_BANNED
+
+PENDING_VERIFICATION
+
+INVALID_OLD_PASSWORD
+
+PASSWORD_POLICY_VIOLATION
+
+UNAUTHORIZED
+
+INTERNAL_ERROR
+
+二、前端 Architecture Plan（單一頁面 + Fetch）
+
+由於你沒有指定要用 React / Vue 等框架，初版先設計為「單一 HTML 檔 + 原生 JS」，放在 wwwroot/index.html，讓 Minimal API 同時提供靜態檔。
+
+1. 頁面區塊規劃
+
+同一頁上用多個 <section>，透過 JS 切換顯示／隱藏：
+
+#register-section
+
+欄位：Username, Email, Password, ConfirmPassword
+
+按鈕：「註冊」
+
+顯示註冊結果（成功 / 失敗）
+
+#login-section
+
+欄位：Identifier（Username or Email）, Password, RememberMe (checkbox)
+
+按鈕：「登入」
+
+顯示登入錯誤（例如帳號或密碼錯誤、已鎖定）
+
+#user-section
+
+顯示目前登入資訊（Username, Email, Status）
+
+按鈕：「登出」
+
+按鈕：「修改密碼」→ 顯示/展開下方表單
+
+#change-password-section（在已登入區塊內）
+
+欄位：OldPassword, NewPassword, ConfirmNewPassword
+
+按鈕：「送出」
+
+顯示變更結果／錯誤訊息
+
+每個 section 內放一個 <div class="error"> 與 <div class="success"> 用來顯示後端回傳的 code / message。
+
+2. 與後端 API 的呼叫方式
+
+全部用 fetch，URL 例如：/api/auth/login、/api/auth/register 等（不寫死 http/https）。
+
+因為採用 Cookie 認證：
+
+預設同網域部署，fetch 使用 credentials: "include" 以確保 Cookie 帶上。
+
+呼叫流程：
+
+註冊表單 submit → fetch('/api/auth/register', { method: 'POST', body: JSON.stringify(...), headers: { 'Content-Type': 'application/json' } })
+
+登入表單 submit → fetch('/api/auth/login', ...)，成功後呼叫 refreshMe() 來更新畫面。
+
+登出按鈕 click → fetch('/api/auth/logout', { method: 'POST', credentials: 'include' })，成功就切回登入頁。
+
+修改密碼 → fetch('/api/auth/change-password', ...)。
+
+3. 前端登入狀態的處理
+
+不在前端自己存 Token；以 /api/auth/me 為真實來源。
+
+頁面載入時：
+
+呼叫 GET /api/auth/me（帶 Cookie）。
+
+若成功 → 顯示 #user-section（含 change password）、隱藏 login/register。
+
+若 401 或 success=false && code="UNAUTHORIZED" → 顯示 login/register，隱藏 user 區。
+
+每次登入 / 登出 / 改密碼成功後，都重新呼叫 GET /api/auth/me，確保畫面與後端同步。
+
+4. 錯誤訊息顯示規則
+
+前端不做業務邏輯判斷，只把後端的 message 顯示出來。
+
+可在訊息後加上 code，例如：帳號或密碼錯誤 (INVALID_CREDENTIALS)。
+
+可對特定錯誤碼做簡單翻譯：
+
+ACCOUNT_LOCKED → 顯示「帳號已鎖定，請稍後再試」。
+
+其它直接顯示 message 即可。
+
+5. 基本輸入檢查（前端）
+
+只做最基本、減少使用者錯誤輸入；真正的檢查在後端：
+
+必填欄位不得為空。
+
+Email 用簡單 regex 做預檢。
+
+Password/ConfirmPassword 是否相等。
+
+Password 基本長度檢查（例如 < 8 直接拒絕送出）。

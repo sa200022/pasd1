@@ -2,8 +2,15 @@ using System.ComponentModel.DataAnnotations;
 
 namespace AuthSystem.Models;
 
-public record ChangePasswordRequest(
-    [Required] string OldPassword,
-    [Required] string NewPassword,
-    [Required][Compare(nameof(NewPassword))] string ConfirmNewPassword
-);
+public class ChangePasswordRequest
+{
+    [Required]
+    public string OldPassword { get; set; } = string.Empty;
+
+    [Required]
+    public string NewPassword { get; set; } = string.Empty;
+
+    [Required]
+    [Compare("NewPassword")]
+    public string ConfirmNewPassword { get; set; } = string.Empty;
+}

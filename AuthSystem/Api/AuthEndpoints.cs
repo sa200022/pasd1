@@ -2,6 +2,7 @@ using AuthSystem.Data;
 using AuthSystem.Models;
 using AuthSystem.Services;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;

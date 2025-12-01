@@ -148,8 +148,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.querySelectorAll('.link[data-section]').forEach(link => {
         link.addEventListener('click', (e) => {
-            const sectionName = e.target.getAttribute('data-section');
-            showSection(sectionName);
+            const sectionId = e.target.getAttribute('data-section');
+            // Map section ID to section key
+            const sectionMap = {
+                'register-section': 'register',
+                'login-section': 'login',
+                'user-section': 'user'
+            };
+            showSection(sectionMap[sectionId] || sectionId);
         });
     });
 

@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dir /s /b \"c:\\Users\\DogbearZ\\Documents\\GitHub\\pasd1\\AuthSystem\")",
+      "Bash(findstr:*)",
+      "Bash(dotnet restore:*)",
+      "Bash(dotnet build:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

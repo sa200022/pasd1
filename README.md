@@ -4,9 +4,10 @@
 
 How to Use（快速開始）
 1️⃣ 下載並啟動後端
-git clone https://github.com/YOUR_NAME/AuthSystem.git
-cd AuthSystem
+git clone https://github.com/sa200022/pasd1.git
+cd pasd1/AuthSystem
 dotnet run
+
 
 
 啟動後你會看到類似：

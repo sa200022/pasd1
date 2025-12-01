@@ -110,7 +110,7 @@ Confirm New Password
 
 🔍 API 測試（選用）
 
-如果面試官喜歡直接測 API，可用 Postman / Thunder Client：
+如果喜歡直接測 API，可用 Postman / Thunder Client：
 
 POST /api/auth/register
 POST /api/auth/login
